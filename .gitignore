@@ -1,0 +1,9 @@
+﻿target/
+dist/
+booking.log
+booking.log.lck
+*.class
+*.log
+*.lck
+.DS_Store
+Thumbs.db
