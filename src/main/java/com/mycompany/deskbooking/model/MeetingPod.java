@@ -1,13 +1,13 @@
 package com.mycompany.deskbooking.model;
 
-// A meeting room for a group of people. Inherits from Space
-public class MeetingRoom extends Space {
+// A private meeting pod for a group of people. Inherits from WorkspaceUnit
+public class MeetingPod extends WorkspaceUnit {
 
     private int capacity;
     private boolean hasProjector;
 
-    public MeetingRoom(int id, String name, int floor, int capacity, boolean hasProjector) {
-        // Call constructor of parent Space
+    public MeetingPod(int id, String name, int floor, int capacity, boolean hasProjector) {
+        // Call constructor of parent WorkspaceUnit
         super(id, name, floor);
         this.capacity = capacity;
         this.hasProjector = hasProjector;
@@ -15,7 +15,7 @@ public class MeetingRoom extends Space {
 
     @Override
     public String getType() {
-        return "ROOM";
+        return "POD";
     }
 
     @Override
@@ -27,6 +27,7 @@ public class MeetingRoom extends Space {
         return info;
     }
 
+    @Override
     public int getCapacity() {
         return capacity;
     }

@@ -1,12 +1,12 @@
 package com.mycompany.deskbooking.model;
 
-// A single desk for one person. Inherits from Space
-public class Desk extends Space {
+// A single desk for one person. Inherits from WorkspaceUnit
+public class HotDesk extends WorkspaceUnit {
 
     private boolean hasMonitor;
 
-    public Desk(int id, String name, int floor, boolean hasMonitor) {
-        // Call constructor of parent Space
+    public HotDesk(int id, String name, int floor, boolean hasMonitor) {
+        // Call constructor of parent WorkspaceUnit
         super(id, name, floor);
         this.hasMonitor = hasMonitor;
     }
@@ -23,6 +23,12 @@ public class Desk extends Space {
         } else {
             return "Floor " + getFloor();
         }
+    }
+
+    // A desk is always for one person
+    @Override
+    public int getCapacity() {
+        return 1;
     }
 
     public boolean isHasMonitor() {

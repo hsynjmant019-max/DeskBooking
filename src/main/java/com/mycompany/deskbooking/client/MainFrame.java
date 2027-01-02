@@ -1,8 +1,10 @@
 package com.mycompany.deskbooking.client;
 
+import com.mycompany.deskbooking.server.BookingServer;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
+import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
@@ -23,16 +25,13 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
-import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.plaf.basic.BasicButtonUI;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 
+// The client window
 public class MainFrame extends JFrame implements ActionListener {
-
-    private static final String HOST = "localhost";
-    private static final int PORT = 5000;
 
     private static final Color NAVY = new Color(30, 41, 82);
     private static final Color LIGHT_BLUE = new Color(214, 224, 255);
@@ -44,49 +43,49 @@ public class MainFrame extends JFrame implements ActionListener {
     private JTextField txtUser = new JTextField();
     private JButton btnConnect = new JButton("Connect");
     private JLabel lblStatus = new JLabel("Not connected");
-    private JComboBox<String> cmbType = new JComboBox<>(new String[]{"ALL", "DESK", "ROOM"});
+    private JComboBox<String> cmbType = new JComboBox<>(new String[]{"ALL", "DESK", "POD"});
     private JButton btnRefresh = new JButton("Refresh");
 
-    private DefaultTableModel spacesModel = createModel("ID", "NAME", "Type", "Info");
-    private JTable tblSpaces = new JTable(spacesModel);
+    private DefaultTableModel unitsModel = createModel("ID", "Name", "Type", "Info");
+    private JTable tblUnits = new JTable(unitsModel);
 
-    private JLabel lblSelected = new JLabel("Selected: (click a space)");
+    private JLabel lblSelected = new JLabel("Selected: (click a unit)");
     private JTextField txtDate = new JTextField(LocalDate.now().toString());
     private JComboBox<String> cmbFrom = new JComboBox<>();
     private JComboBox<String> cmbTo = new JComboBox<>();
+    private JTextField txtPeople = new JTextField("1");
     private JButton btnBook = new JButton("Book");
 
-    private DefaultTableModel bookingsModel = createModel("NO.", "Space", "Date", "From", "To");
+    private DefaultTableModel bookingsModel = createModel("No.", "Unit", "Date", "From", "To", "People", "Status");
     private JTable tblBookings = new JTable(bookingsModel);
+    private JButton btnCheckIn = new JButton("Check in");
+    private JButton btnCheckOut = new JButton("Check out");
     private JButton btnCancel = new JButton("Cancel booking");
 
-    private int userId = -1;
-    private int selectedSpaceId = -1;
+    private int memberId = -1;
+    private int selectedUnitId = -1;
 
     private final BookingClient client = new BookingClient();
 
+    private final String host; // the computer where the server runs
 
-    private final String host;
+    public MainFrame(String host) {
+        super("Co-Working Space Booking");
+        this.host = host;
+        buildUI();
+        setSessionControlsEnabled(false);
+        // WindowAdapter: we only need windowClosing from the WindowListener methods
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                client.close();
+            }
+        });
+    }
 
-public MainFrame() {
-    this("Co-Working Space booking", "localhost");
-}
+    // ---------- background work ----------
 
-public MainFrame(String title, String host) {
-    super(title);
-    this.host = (host == null || host.trim().isEmpty()) ? "localhost" : host.trim();
-    buildUI();
-    setSessionControlsEnabled(false);
-    addWindowListener(new WindowAdapter() {
-        @Override
-        public void windowClosing(WindowEvent e) {
-            client.close();
-        }
-    });
-}
-
-   
-
+    // Generic interfaces: T is the type of the result
     private interface Work<T> {
         T run() throws Exception;
     }
@@ -95,13 +94,17 @@ public MainFrame(String title, String host) {
         void show(T result);
     }
 
+    // What the window needs after talking to the server
     private static class ScreenData {
-        int userId;
+        int memberId;
         int bookingId;
-        ArrayList<String[]> spaces;
+        ArrayList<String[]> units;
         ArrayList<String[]> bookings;
     }
 
+    // The network can be slow, so it must not run in the window thread (the window would freeze).
+    // SwingWorker: doInBackground() runs in another thread,
+    //              then done() runs in the window thread and can change the components
     private <T> void runInBackground(Work<T> work, OnDone<T> onDone) {
         setBusy(true);
         new SwingWorker<T, Void>() {
@@ -118,11 +121,9 @@ public MainFrame(String title, String host) {
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 } catch (ExecutionException ex) {
+                    // getCause() is the real exception, for example TimeOverlapException
                     Throwable cause = ex.getCause();
-                    String message = (cause != null && cause.getMessage() != null)
-                            ? cause.getMessage()
-                            : (cause != null ? cause.toString() : "Unexpected error");
-                    showMessage(message);
+                    showError(cause.getClass().getSimpleName(), cause.getMessage());
                 }
             }
         }.execute();
@@ -130,16 +131,15 @@ public MainFrame(String title, String host) {
 
     private void setBusy(boolean busy) {
         btnConnect.setEnabled(!busy);
-        boolean loggedIn = userId != -1;
-        btnRefresh.setEnabled(!busy && loggedIn);
-        btnBook.setEnabled(!busy && loggedIn);
-        btnCancel.setEnabled(!busy && loggedIn);
+        setSessionControlsEnabled(!busy && memberId != -1);
         setCursor(busy ? Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR) : Cursor.getDefaultCursor());
     }
 
     private void setSessionControlsEnabled(boolean enabled) {
         btnRefresh.setEnabled(enabled);
         btnBook.setEnabled(enabled);
+        btnCheckIn.setEnabled(enabled);
+        btnCheckOut.setEnabled(enabled);
         btnCancel.setEnabled(enabled);
     }
 
@@ -147,15 +147,14 @@ public MainFrame(String title, String host) {
     public void actionPerformed(ActionEvent e) {
         if (e.getSource() == btnConnect) {
             connect();
-        } else if (userId == -1 || !client.isConnected()) {
-            userId = -1;
-            setSessionControlsEnabled(false);
-            lblStatus.setText("Not connected");
-            showMessage("Please connect first");
         } else if (e.getSource() == btnRefresh) {
             refresh();
         } else if (e.getSource() == btnBook) {
             book();
+        } else if (e.getSource() == btnCheckIn) {
+            checkIn();
+        } else if (e.getSource() == btnCheckOut) {
+            checkOut();
         } else if (e.getSource() == btnCancel) {
             cancelBooking();
         }
@@ -167,45 +166,43 @@ public MainFrame(String title, String host) {
             showMessage("Enter a user name");
             return;
         }
-        userId = -1;
+        memberId = -1;
         setSessionControlsEnabled(false);
         lblStatus.setText("Connecting...");
         String type = cmbType.getSelectedItem().toString();
 
         runInBackground(() -> {
-            client.connect(HOST, PORT);
+            client.connect(host, BookingServer.PORT);
             ScreenData data = new ScreenData();
-            data.userId = client.login(userName);
-            data.spaces = client.getSpaces(type);
-            data.bookings = client.getMyBookings(data.userId);
+            data.memberId = client.login(userName);
+            data.units = client.getUnits(type);
+            data.bookings = client.getMyBookings();
             return data;
         }, data -> {
-            userId = data.userId;
+            memberId = data.memberId;
             setSessionControlsEnabled(true);
-            lblStatus.setText("Connected as " + userName + " (ID: " + userId + ")");
-            fillSpaces(data.spaces);
+            lblStatus.setText("Connected as " + userName + " (ID: " + memberId + ")");
+            fillUnits(data.units);
             fillBookings(data.bookings);
         });
     }
 
     private void refresh() {
-        int id = userId;
         String type = cmbType.getSelectedItem().toString();
         runInBackground(() -> {
             ScreenData data = new ScreenData();
-            data.userId = id;
-            data.spaces = client.getSpaces(type);
-            data.bookings = client.getMyBookings(id);
+            data.units = client.getUnits(type);
+            data.bookings = client.getMyBookings();
             return data;
         }, data -> {
-            fillSpaces(data.spaces);
+            fillUnits(data.units);
             fillBookings(data.bookings);
         });
     }
 
     private void book() {
-        if (selectedSpaceId == -1) {
-            showMessage("Click a space first.");
+        if (selectedUnitId == -1) {
+            showMessage("Click a unit first.");
             return;
         }
         String date = txtDate.getText().trim();
@@ -227,32 +224,62 @@ public MainFrame(String title, String host) {
             return;
         }
 
-        int id = userId;
-        int spaceId = selectedSpaceId;
+        int people;
+        try {
+            people = Integer.parseInt(txtPeople.getText().trim());
+        } catch (NumberFormatException ex) {
+            showMessage("Write the number of people, for example 4");
+            return;
+        }
+
+        int unitId = selectedUnitId;
         runInBackground(() -> {
-            int bookingId = client.book(id, spaceId, date, from, to);
+            int bookingId = client.book(unitId, date, from, to, people);
             ScreenData data = new ScreenData();
-            data.userId = id;
             data.bookingId = bookingId;
-            data.bookings = client.getMyBookings(id);
+            data.bookings = client.getMyBookings();
             return data;
         }, data -> {
-            showMessage("Booked successfully. No. " + data.bookingId);
             fillBookings(data.bookings);
+            showMessage("Booked successfully. No. " + data.bookingId);
         });
     }
 
-    private void cancelBooking() {
+    // Returns the number of the selected booking, or -1 if nothing is selected
+    private int getSelectedBooking() {
         int row = tblBookings.getSelectedRow();
         if (row < 0) {
             showMessage("Select a booking first.");
+            return -1;
+        }
+        return Integer.parseInt(bookingsModel.getValueAt(row, 0).toString());
+    }
+
+    private void checkIn() {
+        int bookingId = getSelectedBooking();
+        if (bookingId == -1) {
             return;
         }
-        int bookingId;
-        try {
-            bookingId = Integer.parseInt(bookingsModel.getValueAt(row, 0).toString());
-        } catch (NumberFormatException ex) {
-            showMessage("Invalid booking selection.");
+        runInBackground(() -> {
+            client.checkIn(bookingId);
+            return client.getMyBookings();
+        }, bookings -> fillBookings(bookings));
+    }
+
+    private void checkOut() {
+        int bookingId = getSelectedBooking();
+        if (bookingId == -1) {
+            return;
+        }
+        runInBackground(() -> {
+            client.checkOut(bookingId);
+            return client.getMyBookings();
+        }, bookings -> fillBookings(bookings));
+    }
+
+    private void cancelBooking() {
+        int bookingId = getSelectedBooking();
+        if (bookingId == -1) {
             return;
         }
         int answer = JOptionPane.showConfirmDialog(this,
@@ -261,20 +288,19 @@ public MainFrame(String title, String host) {
         if (answer != JOptionPane.YES_OPTION) {
             return;
         }
-        int id = userId;
         runInBackground(() -> {
-            client.cancel(id, bookingId);
-            return client.getMyBookings(id);
-        }, this::fillBookings);
+            client.cancel(bookingId);
+            return client.getMyBookings();
+        }, bookings -> fillBookings(bookings));
     }
 
-    private void fillSpaces(ArrayList<String[]> spaces) {
-        spacesModel.setRowCount(0);
-        for (String[] row : spaces) {
-            spacesModel.addRow(row);
+    private void fillUnits(ArrayList<String[]> units) {
+        unitsModel.setRowCount(0);
+        for (String[] row : units) {
+            unitsModel.addRow(row);
         }
-        selectedSpaceId = -1;
-        lblSelected.setText("Selected: (click a space)");
+        selectedUnitId = -1;
+        lblSelected.setText("Selected: (click a unit)");
     }
 
     private void fillBookings(ArrayList<String[]> bookings) {
@@ -286,16 +312,24 @@ public MainFrame(String title, String host) {
 
     private void showMessage(String message) {
         JOptionPane.showMessageDialog(this, message);
-        if (userId == -1 || !client.isConnected()) {
-            userId = -1;
+    }
+
+    // The title of the message is the name of the exception
+    private void showError(String title, String message) {
+        JOptionPane.showMessageDialog(this, message, title, JOptionPane.ERROR_MESSAGE);
+        // The connection was lost: go back to the first state
+        if (memberId == -1 || !client.isConnected()) {
+            memberId = -1;
             setSessionControlsEnabled(false);
             lblStatus.setText("Not connected");
         }
     }
 
+    // ---------- design ----------
+
     private void buildUI() {
         JPanel panel = new JPanel(null);
-        panel.setPreferredSize(new java.awt.Dimension(744, 610));
+        panel.setPreferredSize(new Dimension(744, 610));
 
         addHeader(panel);
         add(panel, new JLabel("User:"), 10, 80, 45, 25);
@@ -307,13 +341,13 @@ public MainFrame(String title, String host) {
         add(panel, cmbType, 55, 115, 130, 25);
         add(panel, btnRefresh, 195, 115, 100, 25);
 
-        add(panel, new JScrollPane(tblSpaces), 10, 150, 440, 220);
+        add(panel, new JScrollPane(tblUnits), 10, 150, 440, 220);
 
         int[] widths = {40, 100, 70, 230};
         for (int i = 0; i < widths.length; i++) {
-            tblSpaces.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+            tblUnits.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         }
-        tblSpaces.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        tblUnits.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
         for (int h = 8; h <= 18; h++) {
             String time = String.format("%02d:00", h);
@@ -331,26 +365,32 @@ public MainFrame(String title, String host) {
         add(panel, cmbFrom, 520, 220, 210, 25);
         add(panel, new JLabel("To:"), 465, 255, 50, 25);
         add(panel, cmbTo, 520, 255, 210, 25);
-        add(panel, btnBook, 520, 295, 210, 30);
+        add(panel, new JLabel("People:"), 465, 290, 55, 25);
+        add(panel, txtPeople, 520, 290, 210, 25);
+        add(panel, btnBook, 520, 330, 210, 30);
 
         add(panel, new JLabel("My bookings"), 10, 380, 200, 25);
         add(panel, new JScrollPane(tblBookings), 10, 405, 720, 150);
+        add(panel, btnCheckIn, 300, 565, 130, 30);
+        add(panel, btnCheckOut, 440, 565, 130, 30);
         add(panel, btnCancel, 580, 565, 150, 30);
         tblBookings.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
         btnConnect.addActionListener(this);
         btnRefresh.addActionListener(this);
         btnBook.addActionListener(this);
+        btnCheckIn.addActionListener(this);
+        btnCheckOut.addActionListener(this);
         btnCancel.addActionListener(this);
 
-        tblSpaces.getSelectionModel().addListSelectionListener(e -> {
+        tblUnits.getSelectionModel().addListSelectionListener(e -> {
             if (e.getValueIsAdjusting()) {
                 return;
             }
-            int row = tblSpaces.getSelectedRow();
+            int row = tblUnits.getSelectedRow();
             if (row >= 0) {
-                selectedSpaceId = Integer.parseInt(spacesModel.getValueAt(row, 0).toString());
-                lblSelected.setText("Selected: " + spacesModel.getValueAt(row, 1));
+                selectedUnitId = Integer.parseInt(unitsModel.getValueAt(row, 0).toString());
+                lblSelected.setText("Selected: " + unitsModel.getValueAt(row, 1));
             }
         });
 
@@ -372,7 +412,7 @@ public MainFrame(String title, String host) {
         title.setForeground(Color.WHITE);
         add(header, title, 15, 8, 400, 30);
 
-        JLabel subtitle = new JLabel("Book your desk or meeting room");
+        JLabel subtitle = new JLabel("Book your desk or meeting pod");
         subtitle.setForeground(LIGHT_BLUE);
         add(header, subtitle, 15, 36, 400, 20);
 
@@ -404,8 +444,10 @@ public MainFrame(String title, String host) {
         styleButton(btnConnect, BLUE);
         styleButton(btnRefresh, BLUE);
         styleButton(btnBook, GREEN);
+        styleButton(btnCheckIn, GREEN);
+        styleButton(btnCheckOut, BLUE);
         styleButton(btnCancel, RED);
-        styleTable(tblSpaces);
+        styleTable(tblUnits);
         styleTable(tblBookings);
     }
 
@@ -430,9 +472,5 @@ public MainFrame(String title, String host) {
         header.setForeground(Color.WHITE);
         header.setHorizontalAlignment(SwingConstants.CENTER);
         table.getTableHeader().setDefaultRenderer(header);
-    }
-
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new MainFrame().setVisible(true));
     }
 }

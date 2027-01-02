@@ -1,5 +1,4 @@
-﻿target/
-dist/
+target/
 booking.log
 booking.log.lck
 *.class
@@ -7,4 +6,3 @@ booking.log.lck
 *.lck
 .DS_Store
 Thumbs.db
-/target/

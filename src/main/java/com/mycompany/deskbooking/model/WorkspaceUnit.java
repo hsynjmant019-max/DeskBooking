@@ -1,24 +1,27 @@
 package com.mycompany.deskbooking.model;
 
-// Base class for every place that can be booked (a desk or a meeting room)
-public abstract class Space {
+// Base class for every place that can be booked (a hot desk or a meeting pod)
+public abstract class WorkspaceUnit {
 
     private int id;
     private String name;
     private int floor;
 
     // Constructor
-    public Space(int id, String name, int floor) {
+    public WorkspaceUnit(int id, String name, int floor) {
         this.id = id;
         this.name = name;
         this.floor = floor;
     }
 
-    // Each subclass returns its own type ("DESK" or "ROOM")
+    // Each subclass returns its own type ("DESK" or "POD")
     public abstract String getType();
 
     // Each subclass returns a short description shown in the table
     public abstract String getInfo();
+
+    // How many people can use this unit at the same time
+    public abstract int getCapacity();
 
     public int getId() {
         return id;
@@ -30,14 +33,6 @@ public abstract class Space {
 
     public int getFloor() {
         return floor;
-    }
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public void setFloor(int floor) {
-        this.floor = floor;
     }
 
     @Override

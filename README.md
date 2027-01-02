@@ -1,114 +1,97 @@
-# Office Booking System (T09)
+# Co-Working Space Desk & Meeting Pod Booking (T09)
 
-A desk and meeting room booking system written in Java.
-Many users can connect to one server at the same time and book desks or meeting rooms.
-The server makes sure that **two people can never book the same space at the same time**.
+A hot desk and meeting pod booking system written in Java (group G14).
+Many members can connect to one server at the same time.
+The server makes sure that **two members can never book the same unit at the same time**.
 
 ![Main window](docs/screenshot.png)
 
-## Features
+## Requirements of topic T09
 
 | Requirement | Where it is in the project |
 |---|---|
-| OOP and inheritance | `Space` (abstract base class) and its subclasses `Desk` and `MeetingRoom` (package `model`) |
-| Multithreading and concurrency | `ClientHandler extends Thread` (one thread per client). `BookingService.book()` is `synchronized`, and `BookingDAO.addBooking()` locks the space row with `SELECT ... FOR UPDATE` inside a transaction |
-| Client-server with TCP sockets | `BookingServer` (`ServerSocket` on port 5000) and `BookingClient` (`Socket`) |
-| Database and JDBC | MySQL, 3 related tables (`users`, `spaces`, `bookings`), `PreparedStatement` everywhere, transactions with `setAutoCommit(false)`, `commit()` and `rollback()` |
-| GUI | Swing, one window (`MainFrame`) |
-| Custom exceptions | `BookingException`, `SpaceAlreadyBookedException`, `InvalidBookingException`, `DatabaseException` |
-| Logging | `java.util.logging` (`AppLogger`), saved in the file `booking.log` |
-
-## Project structure
-
-```
-DeskBooking/
-├── pom.xml                      Maven project (opens directly in NetBeans)
-├── dist/DeskBooking.jar         ready-to-run JAR
-├── database/desk_booking.sql    DDL schema + sample data
-├── docs/
-│   ├── uml-class-diagram.md     UML class diagram + ER diagram (Mermaid)
-│   ├── uml-class-diagram.png
-│   ├── er-diagram.png
-│   └── screenshot.png
-└── src/main/java/com/mycompany/deskbooking/
-    ├── Main.java                start point (server or client)
-    ├── model/                   Space, Desk, MeetingRoom, Booking
-    ├── exception/               the custom exceptions
-    ├── db/                      DBConnection, BookingDAO (all SQL)
-    ├── server/                  BookingServer, ClientHandler, BookingService
-    ├── client/                  BookingClient, MainFrame (GUI)
-    └── util/                    AppLogger
-```
-
-## Requirements
-
-- JDK 17 or newer
-- MySQL 5.5 or newer (for example WAMP Server)
-- Maven (NetBeans already has it) only if you want to build the project yourself
+| Inheritance | `WorkspaceUnit` (abstract base class), subclasses `HotDesk` and `MeetingPod` |
+| Client-server | `BookingServer` (`ServerSocket`, port 5000), `ClientHandler extends Thread` (one thread per client), `BookingClient` (`Socket`) |
+| Concurrency | `BookingService`: `ConcurrentHashMap` of units and bookings + `synchronized` block for each unit |
+| Proof of synchronization | `ConcurrencyTest`: 10 clients book the same pod together, only 1 succeeds |
+| Database | 4 tables: `workspace_units`, `member_subscriptions`, `pod_bookings`, `usage_sessions` |
+| JDBC | `BookingDAO`: `PreparedStatement` everywhere, a transaction with `commit()` and `rollback()` |
+| Custom exceptions | `TimeOverlapException`, `MembershipInactiveException`, `CapacityExceededException` (+ `InvalidBookingException`, `DatabaseException`), all extend `BookingException` |
+| GUI | `MainFrame` (Swing), `SwingWorker` keeps the window responsive |
+| Logging | `java.util.logging` in `AppLogger`: console + file `booking.log` |
 
 ## How to run
 
-### 1. Create the database
+You need JDK 17 or newer and MySQL (for example WAMP Server).
 
-Start MySQL (WAMP), open phpMyAdmin, go to the **SQL** tab and run the file `database/desk_booking.sql`.
-Or from the MySQL console:
+**1. Create the database.** Start MySQL, open phpMyAdmin, go to the **SQL** tab and run `database/desk_booking.sql`.
+The program uses user `root` with an empty password (WAMP default).
+If your MySQL is different, change `URL`, `USER` and `PASS` in `DBConnection.java` and build again.
 
-```
-mysql -u root -p < database/desk_booking.sql
-```
-
-The program connects with user `root` and an empty password (WAMP default).
-If your MySQL is different, change `URL`, `USER` and `PASS` in `src/main/java/com/mycompany/deskbooking/db/DBConnection.java` and build again.
-
-### 2. Start the server
+**2. Start the server** (the database must be running first):
 
 ```
-java -jar DeskBooking.jar server
+java -jar dist/DeskBooking.jar server
 ```
 
-### 3. Start one or more clients
+**3. Start one or more clients:**
 
 ```
-java -jar DeskBooking.jar
+java -jar dist/DeskBooking.jar
 ```
 
 To connect to a server on another computer:
 
 ```
-java -jar DeskBooking.jar client 192.168.1.10
+java -jar dist/DeskBooking.jar client 192.168.1.10
 ```
 
-Open two clients with two different user names and try to book the same room at the same time: one of them gets the message *"... is already booked ..."*.
+**In NetBeans:** File > Open Project, then Clean and Build. Run `BookingServer.java` first (Run File), then `Main.java`.
+To make a new JAR run `mvn package`, the file is `target/DeskBooking.jar`.
 
-### Build the JAR yourself
+## What to try
 
-Open the folder in NetBeans (File > Open Project) and press **Clean and Build**, or run:
+| Try | Result |
+|---|---|
+| `ahmed` and `sara` book the same pod at the same time | the second one gets `TimeOverlapException` |
+| Login as `omar` (his subscription is finished) and book | `MembershipInactiveException` |
+| Book `Pod Sahara` (6 seats) for 7 people | `CapacityExceededException` |
+| Login as `ahmed`, select today's booking, Check in then Check out | the status changes, and a row is saved in `usage_sessions` |
+| A new user name | he is added with a TRIAL subscription for 30 days |
+
+Sample data is made for the day you run the SQL file, so run it again on the day of the demo.
+
+## How double booking is prevented
+
+1. All client threads share **one** `BookingService` object.
+2. It has a `ConcurrentHashMap`: key = unit id, value = the list of bookings of this unit.
+3. "Check if the time is free" and "add the booking" are inside one `synchronized` block,
+   so only one thread can do them. The lock is the list of that unit,
+   so members who book **other** units do not wait.
+4. Two bookings overlap when `old.start < new.end AND old.end > new.start`.
+5. The database is a second protection: the booking is a transaction that locks the unit row
+   (`SELECT ... FOR UPDATE`), checks again, inserts, then `commit()`. Any error makes `rollback()`.
+
+To see the proof, keep the server running and run:
 
 ```
-mvn package
+java -jar dist/DeskBooking.jar test
 ```
 
-The runnable file is created at `target/DeskBooking.jar` (the MySQL driver is inside it).
+The last lines must be `Booked: 1, rejected: 9` and `TEST PASSED: no double booking`.
 
-## How the client talks to the server
+## Protocol between client and server
 
 Every request is one line of text, and fields are separated by `;`.
 
 | Request | Answer |
 |---|---|
-| `LOGIN;ahmed` | `OK;1` |
-| `SPACES;ALL` (or `DESK` / `ROOM`) | `SPACE;id;name;type;info` lines, then `END` |
-| `BOOK;userId;spaceId;2026-12-20;09:00;11:00` | `OK;bookingId` |
-| `MYBOOKINGS;userId` | `BOOKING;id;space;date;from;to` lines, then `END` |
-| `CANCEL;userId;bookingId` | `OK;cancelled` |
+| `LOGIN;ahmed` | `OK;memberId` |
+| `UNITS;ALL` (or `DESK` / `POD`) | `UNIT;id;name;type;info` lines, then `END` |
+| `MYBOOKINGS` | `BOOKING;id;unit;date;from;to;people;status` lines, then `END` |
+| `BOOK;unitId;2027-01-20;09:00;11:00;4` | `OK;bookingId` |
+| `CANCEL;bookingId` | `OK;cancelled` |
+| `CHECKIN;bookingId` / `CHECKOUT;bookingId` | `OK;checked in` / `OK;checked out` |
 | `QUIT` | (connection closed) |
 
-Any error is answered with `ERROR;message`.
-
-## How double booking is prevented
-
-1. All client threads share one `BookingService` object, and its `book()` method is `synchronized`, so only one booking is processed at a time.
-2. Inside the database the booking is one transaction:
-   lock the space row (`SELECT ... FOR UPDATE`), check that no booking overlaps the time
-   (`old.start < new.end AND old.end > new.start`), insert, then `commit()`.
-   If anything fails, `rollback()` is called and nothing is saved.
+Any error is answered with `ERROR;ExceptionName;message`.

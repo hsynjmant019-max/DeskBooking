@@ -1,6 +1,10 @@
 package com.mycompany.deskbooking.client;
 
 import com.mycompany.deskbooking.exception.BookingException;
+import com.mycompany.deskbooking.exception.CapacityExceededException;
+import com.mycompany.deskbooking.exception.InvalidBookingException;
+import com.mycompany.deskbooking.exception.MembershipInactiveException;
+import com.mycompany.deskbooking.exception.TimeOverlapException;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -11,6 +15,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 
+// Talks with the server through a TCP socket. The window uses this class only
 public class BookingClient {
 
     private static final int CONNECT_TIMEOUT_MS = 3000;
@@ -23,124 +28,121 @@ public class BookingClient {
     public synchronized void connect(String host, int port) throws BookingException {
         close();
         try {
-            Socket s = new Socket();
-            s.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-            s.setSoTimeout(READ_TIMEOUT_MS);
-            this.socket = s;
-            this.in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
-            this.out = new PrintWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8), true);
+            socket = new Socket();
+            socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+            socket.setSoTimeout(READ_TIMEOUT_MS);
+            in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            out = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
         } catch (IOException e) {
-            closeQuietly();
+            closeSocket();
             throw new BookingException("Cannot connect to server at " + host + ":" + port);
         }
     }
 
     public synchronized boolean isConnected() {
-        return socket != null && socket.isConnected() && !socket.isClosed();
+        return socket != null;
     }
 
+    // The server remembers who logged in, so the other commands do not send the member id
     public synchronized int login(String userName) throws BookingException {
-        String clean = userName == null ? "" : userName.trim();
-        if (clean.isEmpty()) {
-            throw new BookingException("Username cannot be empty");
+        if (userName.contains(";")) {
+            throw new InvalidBookingException("User name can not contain ;");
         }
-        return parseInt(send("LOGIN;" + clean));
+        return Integer.parseInt(send("LOGIN;" + userName));
     }
 
     // Each item is: {id, name, type, info}
-    public synchronized ArrayList<String[]> getSpaces(String type) throws BookingException {
-        String filter = (type == null || type.trim().isEmpty()) ? "ALL" : type.trim();
-        return sendAndReadList("SPACES;" + filter, "SPACE");
+    public synchronized ArrayList<String[]> getUnits(String type) throws BookingException {
+        return sendAndReadList("UNITS;" + type);
     }
 
-    public synchronized int book(int userId, int spaceId, String date, String start, String end)
+    // Each item is: {id, unitName, date, start, end, people, status}
+    public synchronized ArrayList<String[]> getMyBookings() throws BookingException {
+        return sendAndReadList("MYBOOKINGS");
+    }
+
+    public synchronized int book(int unitId, String date, String start, String end, int people)
             throws BookingException {
-        String answer = send("BOOK;" + userId + ";" + spaceId + ";" + date + ";" + start + ";" + end);
-        return parseInt(answer);
+        return Integer.parseInt(send("BOOK;" + unitId + ";" + date + ";" + start + ";" + end + ";" + people));
     }
 
-    // Each item is: {id, spaceName, date, start, end}
-    public synchronized ArrayList<String[]> getMyBookings(int userId) throws BookingException {
-        return sendAndReadList("MYBOOKINGS;" + userId, "BOOKING");
+    public synchronized void cancel(int bookingId) throws BookingException {
+        send("CANCEL;" + bookingId);
     }
 
-    public synchronized void cancel(int userId, int bookingId) throws BookingException {
-        send("CANCEL;" + userId + ";" + bookingId);
+    public synchronized void checkIn(int bookingId) throws BookingException {
+        send("CHECKIN;" + bookingId);
+    }
+
+    public synchronized void checkOut(int bookingId) throws BookingException {
+        send("CHECKOUT;" + bookingId);
     }
 
     public synchronized void close() {
-        try {
-            if (isConnected() && out != null) {
-                out.println("QUIT");
-            }
-        } catch (Exception ignored) {
-            // Best-effort protocol close
-        } finally {
-            closeQuietly();
+        if (out != null) {
+            out.println("QUIT");
         }
+        closeSocket();
     }
 
-    private void closeQuietly() {
+    private void closeSocket() {
         try {
-            if (in != null) {
-                in.close();
-            }
-        } catch (IOException ignored) {
-        }
-        if (out != null) {
-            out.close();
-        }
-        try {
-            if (socket != null && !socket.isClosed()) {
+            if (socket != null) {
+                // Closing the socket closes its input and output streams too
                 socket.close();
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            System.out.println("Can not close socket: " + e.getMessage());
         }
+        socket = null;
         in = null;
         out = null;
-        socket = null;
     }
 
-    private int parseInt(String text) throws BookingException {
-        try {
-            return Integer.parseInt(text.trim());
-        } catch (NumberFormatException e) {
-            throw new BookingException("Bad answer from server: " + text);
-        }
-    }
-
+    // Sends one command and returns the text after "OK;"
     private String send(String command) throws BookingException {
         String line = sendAndRead(command);
-        if (line.startsWith("ERROR;")) {
-            throw new BookingException(line.substring(6));
-        }
-        if (!line.startsWith("OK;")) {
-            throw new BookingException("Bad answer from server: " + line);
-        }
+        checkError(line);
         return line.substring(3);
     }
 
-    private ArrayList<String[]> sendAndReadList(String command, String expectedPrefix) throws BookingException {
+    // Sends one command and reads lines until "END"
+    private ArrayList<String[]> sendAndReadList(String command) throws BookingException {
         ArrayList<String[]> list = new ArrayList<>();
         String line = sendAndRead(command);
-        while (!"END".equals(line)) {
-            if (line.startsWith("ERROR;")) {
-                throw new BookingException(line.substring(6));
-            }
-            String[] parts = line.split(";", -1);
-            if (parts.length < 2 || !expectedPrefix.equals(parts[0])) {
-                throw new BookingException("Bad list item from server: " + line);
-            }
-            String[] item = new String[parts.length - 1];
-            System.arraycopy(parts, 1, item, 0, parts.length - 1);
-            list.add(item);
+        while (!line.equals("END")) {
+            checkError(line);
+            // Remove the first word (UNIT or BOOKING), then split the fields
+            list.add(line.substring(line.indexOf(";") + 1).split(";", -1));
             line = readLine();
         }
         return list;
     }
 
+    // The server answers errors as: ERROR;ExceptionName;message
+    // Here we throw the same exception again in the client
+    private void checkError(String line) throws BookingException {
+        if (!line.startsWith("ERROR;")) {
+            return;
+        }
+        String[] parts = line.split(";", 3);
+        String name = parts[1];
+        String message = parts[2];
+        if (name.equals("TimeOverlapException")) {
+            throw new TimeOverlapException(message);
+        } else if (name.equals("MembershipInactiveException")) {
+            throw new MembershipInactiveException(message);
+        } else if (name.equals("CapacityExceededException")) {
+            throw new CapacityExceededException(message);
+        } else if (name.equals("InvalidBookingException")) {
+            throw new InvalidBookingException(message);
+        } else {
+            throw new BookingException(message);
+        }
+    }
+
     private String sendAndRead(String command) throws BookingException {
-        if (!isConnected() || out == null) {
+        if (out == null) {
             throw new BookingException("Not connected to server");
         }
         out.println(command);
@@ -149,17 +151,14 @@ public class BookingClient {
 
     private String readLine() throws BookingException {
         try {
-            if (in == null) {
-                throw new BookingException("Not connected to server");
-            }
             String line = in.readLine();
             if (line == null) {
-                closeQuietly();
+                closeSocket();
                 throw new BookingException("Server closed the connection");
             }
             return line;
         } catch (IOException e) {
-            closeQuietly();
+            closeSocket();
             throw new BookingException("Connection lost: " + e.getMessage());
         }
     }

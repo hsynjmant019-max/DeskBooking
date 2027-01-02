@@ -4,69 +4,54 @@
 classDiagram
     direction TB
 
-    class Space {
+    class WorkspaceUnit {
         <<abstract>>
         -int id
         -String name
         -int floor
-        +Space(int id, String name, int floor)
         +getType()* String
         +getInfo()* String
-        +getId() int
-        +getName() String
-        +getFloor() int
-        +toString() String
+        +getCapacity()* int
     }
-    class Desk {
+    class HotDesk {
         -boolean hasMonitor
-        +Desk(int id, String name, int floor, boolean hasMonitor)
         +getType() String
         +getInfo() String
+        +getCapacity() int
     }
-    class MeetingRoom {
+    class MeetingPod {
         -int capacity
         -boolean hasProjector
-        +MeetingRoom(int id, String name, int floor, int capacity, boolean hasProjector)
         +getType() String
         +getInfo() String
+        +getCapacity() int
     }
     class Booking {
         -int id
-        -int userId
-        -int spaceId
-        -String spaceName
+        -int unitId
+        -String unitName
         -String date
         -String startTime
         -String endTime
+        -int people
+        -String status
+        +overlaps(String date, String start, String end) boolean
     }
-    Space <|-- Desk
-    Space <|-- MeetingRoom
+    WorkspaceUnit <|-- HotDesk
+    WorkspaceUnit <|-- MeetingPod
 
     class BookingException
-    class SpaceAlreadyBookedException
+    class TimeOverlapException
+    class MembershipInactiveException
+    class CapacityExceededException
     class InvalidBookingException
     class DatabaseException
     Exception <|-- BookingException
-    BookingException <|-- SpaceAlreadyBookedException
+    BookingException <|-- TimeOverlapException
+    BookingException <|-- MembershipInactiveException
+    BookingException <|-- CapacityExceededException
     BookingException <|-- InvalidBookingException
     BookingException <|-- DatabaseException
-
-    class DBConnection {
-        -String URL$
-        -String USER$
-        -String PASS$
-        +getConnection()$ Connection
-    }
-    class BookingDAO {
-        +login(String userName) int
-        +getSpaces(String type) ArrayList~Space~
-        +getUserBookings(int userId) ArrayList~Booking~
-        +addBooking(int userId, int spaceId, String date, String start, String end) int
-        +cancelBooking(int userId, int bookingId) void
-    }
-    BookingDAO ..> DBConnection : uses
-    BookingDAO ..> Space : creates
-    BookingDAO ..> Booking : creates
 
     class BookingServer {
         +int PORT$
@@ -75,44 +60,69 @@ classDiagram
     class ClientHandler {
         -Socket socket
         -BookingService service
-        -int clientNumber
+        -int clientNo
+        -int memberId
         +run() void
         -handleCommand(String line, PrintWriter out) void
     }
     class BookingService {
         -BookingDAO dao
-        +synchronized book(...) int
-        +synchronized cancel(int userId, int bookingId) void
+        -ConcurrentHashMap~Integer, WorkspaceUnit~ units
+        -ConcurrentHashMap~Integer, ArrayList~ schedule
+        +load() void
+        +login(String userName) int
+        +book(...) int
+        +cancel(int memberId, int bookingId) void
+        +checkIn(int memberId, int bookingId) void
+        +checkOut(int memberId, int bookingId) void
         -validate(String date, String start, String end) void
     }
+    class BookingDAO {
+        +login(String userName) int
+        +isMembershipActive(int memberId, String date) boolean
+        +getUnits(String type) ArrayList~WorkspaceUnit~
+        +getMemberBookings(int memberId) ArrayList~Booking~
+        +getComingBookings() ArrayList~Booking~
+        +addBooking(...) int
+        +cancelBooking(int memberId, int bookingId) void
+        +checkIn(int memberId, int bookingId) void
+        +checkOut(int memberId, int bookingId) void
+    }
+    class DBConnection {
+        +getConnection()$ Connection
+    }
     Thread <|-- ClientHandler
-    BookingServer ..> ClientHandler : starts one per client
+    BookingServer ..> ClientHandler : one per client
     ClientHandler --> BookingService : shared object
-    ClientHandler --> BookingDAO
     BookingService --> BookingDAO
+    BookingService o-- WorkspaceUnit
+    BookingService o-- Booking
+    BookingDAO ..> DBConnection : uses
 
     class AppLogger {
-        -Logger logger$
         +getLogger()$ Logger
     }
-
     class BookingClient {
         -Socket socket
         -BufferedReader in
         -PrintWriter out
         +connect(String host, int port) void
         +login(String userName) int
-        +getSpaces(String type) ArrayList~String[]~
+        +getUnits(String type) ArrayList~String[]~
+        +getMyBookings() ArrayList~String[]~
         +book(...) int
-        +getMyBookings(int userId) ArrayList~String[]~
-        +cancel(int userId, int bookingId) void
+        +cancel(int bookingId) void
+        +checkIn(int bookingId) void
+        +checkOut(int bookingId) void
         +close() void
     }
     class MainFrame {
         -BookingClient client
-        -int userId
-        -int selectedSpaceId
+        -String host
         +actionPerformed(ActionEvent e) void
+    }
+    class ConcurrencyTest {
+        +main(String[] args)$
     }
     class Main {
         +main(String[] args)$
@@ -120,6 +130,7 @@ classDiagram
     JFrame <|-- MainFrame
     ActionListener <|.. MainFrame
     MainFrame --> BookingClient
+    ConcurrencyTest ..> BookingClient : 10 threads
     BookingClient ..> ClientHandler : TCP socket (port 5000)
     Main ..> MainFrame
     Main ..> BookingServer
@@ -129,29 +140,41 @@ classDiagram
 
 ```mermaid
 erDiagram
-    users ||--o{ bookings : makes
-    spaces ||--o{ bookings : "is booked in"
-    users {
-        INT user_id PK
-        VARCHAR user_name UK
-        VARCHAR full_name
-    }
-    spaces {
-        INT space_id PK
-        VARCHAR space_name
-        VARCHAR space_type "DESK or ROOM"
+    member_subscriptions ||--o{ pod_bookings : makes
+    workspace_units ||--o{ pod_bookings : "is booked in"
+    pod_bookings ||--o| usage_sessions : "is used in"
+    workspace_units {
+        INT unit_id PK
+        VARCHAR unit_name UK
+        VARCHAR unit_type "DESK or POD"
         INT floor_no
-        BIT has_monitor
         INT capacity
+        BIT has_monitor
         BIT has_projector
     }
-    bookings {
+    member_subscriptions {
+        INT member_id PK
+        VARCHAR user_name UK
+        VARCHAR full_name
+        VARCHAR plan_name
+        DATE start_date
+        DATE end_date
+        BIT is_active
+    }
+    pod_bookings {
         INT booking_id PK
-        INT user_id FK
-        INT space_id FK
+        INT member_id FK
+        INT unit_id FK
         DATE booking_date
         TIME start_time
         TIME end_time
+        INT people_count
         DATETIME created_at
+    }
+    usage_sessions {
+        INT session_id PK
+        INT booking_id FK
+        DATETIME check_in
+        DATETIME check_out
     }
 ```
