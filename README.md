@@ -1,97 +1,182 @@
-# Co-Working Space Desk & Meeting Pod Booking (T09)
+<div dir="rtl">
 
-A hot desk and meeting pod booking system written in Java (group G14).
-Many members can connect to one server at the same time.
-The server makes sure that **two members can never book the same unit at the same time**.
+# نظام حجز المكاتب وقاعات الاجتماعات (T09)
 
-![Main window](docs/screenshot.png)
+**Co-Working Space Desk & Meeting Pod Booking** — المجموعة G14
 
-## Requirements of topic T09
+برنامج بلغة Java لحجز المكاتب الفردية وقاعات الاجتماعات في مساحة عمل مشتركة.
+يتصل عدة أعضاء بخادم واحد في الوقت نفسه، ويضمن الخادم أنه **لا يمكن لعضوين حجز المكان نفسه في الوقت نفسه**.
 
-| Requirement | Where it is in the project |
+![النافذة الرئيسية](docs/screenshot.png)
+
+## ماذا يستطيع العضو أن يفعل؟
+
+- الدخول باسمه. الاسم الجديد يحصل على اشتراك تجريبي (`TRIAL`) مدته 30 يوماً.
+- عرض الأماكن كلها، أو المكاتب فقط (`DESK`)، أو القاعات فقط (`POD`).
+- حجز مكان بتحديد اليوم والوقت وعدد الأشخاص.
+- عرض حجوزاته وحالة كل حجز.
+- تسجيل الدخول إلى المكان (`Check in`) والخروج منه (`Check out`).
+- إلغاء حجز لم يُستعمل بعد.
+
+## متطلبات الموضوع وأين تحققت
+
+| المطلوب | مكانه في المشروع |
 |---|---|
-| Inheritance | `WorkspaceUnit` (abstract base class), subclasses `HotDesk` and `MeetingPod` |
-| Client-server | `BookingServer` (`ServerSocket`, port 5000), `ClientHandler extends Thread` (one thread per client), `BookingClient` (`Socket`) |
-| Concurrency | `BookingService`: `ConcurrentHashMap` of units and bookings + `synchronized` block for each unit |
-| Proof of synchronization | `ConcurrencyTest`: 10 clients book the same pod together, only 1 succeeds |
-| Database | 4 tables: `workspace_units`, `member_subscriptions`, `pod_bookings`, `usage_sessions` |
-| JDBC | `BookingDAO`: `PreparedStatement` everywhere, a transaction with `commit()` and `rollback()` |
-| Custom exceptions | `TimeOverlapException`, `MembershipInactiveException`, `CapacityExceededException` (+ `InvalidBookingException`, `DatabaseException`), all extend `BookingException` |
-| GUI | `MainFrame` (Swing), `SwingWorker` keeps the window responsive |
-| Logging | `java.util.logging` in `AppLogger`: console + file `booking.log` |
+| الوراثة | الكلاس المجرد `WorkspaceUnit`، ويرث منه `HotDesk` و`MeetingPod` |
+| العميل والخادم | `BookingServer` على المنفذ 5000، و`ClientHandler` (خيط لكل عميل)، و`BookingClient` |
+| التزامن | `BookingService`: استعمال `ConcurrentHashMap` مع `synchronized` لكل مكان على حدة |
+| إثبات التزامن | `ConcurrencyTest`: عشرة عملاء يحجزون القاعة نفسها معاً، فينجح واحد فقط |
+| قاعدة البيانات | أربعة جداول: `workspace_units` و`member_subscriptions` و`pod_bookings` و`usage_sessions` |
+| JDBC | `BookingDAO`: استعمال `PreparedStatement`، ومعاملة فيها `commit` و`rollback` |
+| الاستثناءات الخاصة | `TimeOverlapException` و`MembershipInactiveException` و`CapacityExceededException`، ومعها `InvalidBookingException` و`DatabaseException`، وكلها ترث من `BookingException` |
+| الواجهة | `MainFrame` بمكتبة Swing، مع `SwingWorker` حتى لا تتجمد النافذة |
+| السجل | `AppLogger`: يكتب على الشاشة وفي الملف `booking.log` |
 
-## How to run
+## طريقة التشغيل
 
-You need JDK 17 or newer and MySQL (for example WAMP Server).
+تحتاج إلى JDK 17 أو أحدث، وإلى MySQL (مثل WAMP Server).
 
-**1. Create the database.** Start MySQL, open phpMyAdmin, go to the **SQL** tab and run `database/desk_booking.sql`.
-The program uses user `root` with an empty password (WAMP default).
-If your MySQL is different, change `URL`, `USER` and `PASS` in `DBConnection.java` and build again.
+### 1. قاعدة البيانات
 
-**2. Start the server** (the database must be running first):
+شغّل MySQL، وافتح phpMyAdmin، ثم نفّذ الملف `database/desk_booking.sql` من تبويب **SQL**.
+
+> **تنبيه:** هذا الملف يحذف قاعدة `desk_booking` القديمة وينشئها من جديد.
+
+يستعمل البرنامج المستخدم `root` بكلمة مرور فارغة، وهو الإعداد الافتراضي في WAMP.
+إن اختلف الإعداد عندك فغيّر `URL` و`USER` و`PASS` في `DBConnection.java`، ثم أعد البناء.
+
+### 2. الخادم
+
+<div dir="ltr">
 
 ```
 java -jar dist/DeskBooking.jar server
 ```
 
-**3. Start one or more clients:**
+</div>
+
+### 3. العميل
+
+يمكن تشغيله أكثر من مرة لتجربة عدة أعضاء:
+
+<div dir="ltr">
 
 ```
 java -jar dist/DeskBooking.jar
 ```
 
-To connect to a server on another computer:
+</div>
+
+وللاتصال بخادم على جهاز آخر، اكتب عنوانه:
+
+<div dir="ltr">
 
 ```
 java -jar dist/DeskBooking.jar client 192.168.1.10
 ```
 
-**In NetBeans:** File > Open Project, then Clean and Build. Run `BookingServer.java` first (Run File), then `Main.java`.
-To make a new JAR run `mvn package`, the file is `target/DeskBooking.jar`.
+</div>
 
-## What to try
+### من NetBeans
 
-| Try | Result |
+1. افتح المشروع من `File > Open Project`، ثم اختر `Clean and Build`.
+2. شغّل `BookingServer.java` أولاً بأمر `Run File`.
+3. شغّل `Main.java`.
+
+لإنشاء ملف JAR جديد نفّذ `mvn package`، وستجده في `target/DeskBooking.jar`.
+
+## تجارب مقترحة
+
+| التجربة | النتيجة |
 |---|---|
-| `ahmed` and `sara` book the same pod at the same time | the second one gets `TimeOverlapException` |
-| Login as `omar` (his subscription is finished) and book | `MembershipInactiveException` |
-| Book `Pod Sahara` (6 seats) for 7 people | `CapacityExceededException` |
-| Login as `ahmed`, select today's booking, Check in then Check out | the status changes, and a row is saved in `usage_sessions` |
-| A new user name | he is added with a TRIAL subscription for 30 days |
+| `ahmed` و`sara` يحجزان القاعة نفسها في الوقت نفسه | ينجح الأول، ويظهر للثاني `TimeOverlapException` |
+| الدخول باسم `omar` (اشتراكه منتهٍ) ثم الحجز | `MembershipInactiveException` |
+| حجز `Pod Sahara` (6 مقاعد) لسبعة أشخاص | `CapacityExceededException` |
+| الدخول باسم `ahmed`، واختيار حجز اليوم، ثم `Check in` ثم `Check out` | تتغير الحالة إلى `CHECKED IN` ثم `FINISHED` |
+| إلغاء حجز بعد `Check in` | يُرفض الإلغاء |
 
-Sample data is made for the day you run the SQL file, so run it again on the day of the demo.
+حجز `ahmed` التجريبي يكون ليوم تنفيذ ملف SQL، فأعد تنفيذ الملف يوم العرض، ثم أعد تشغيل الخادم.
 
-## How double booking is prevented
+## ما فائدة Check in وCheck out؟
 
-1. All client threads share **one** `BookingService` object.
-2. It has a `ConcurrentHashMap`: key = unit id, value = the list of bookings of this unit.
-3. "Check if the time is free" and "add the booking" are inside one `synchronized` block,
-   so only one thread can do them. The lock is the list of that unit,
-   so members who book **other** units do not wait.
-4. Two bookings overlap when `old.start < new.end AND old.end > new.start`.
-5. The database is a second protection: the booking is a transaction that locks the unit row
-   (`SELECT ... FOR UPDATE`), checks again, inserts, then `commit()`. Any error makes `rollback()`.
+الحجز يعني أن العضو **ينوي** استعمال المكان، أما `Check in` و`Check out` فيسجلان ما **حدث فعلاً**:
 
-To see the proof, keep the server running and run:
+- يحفظ الجدول `usage_sessions` وقت الدخول ووقت الخروج لكل حجز.
+- يمكن من ذلك معرفة من حضر ومن حجز ولم يأتِ، وكم استُعمل المكان.
+- لا يمكن إلغاء الحجز بعد `Check in`، فلا يضيع سجل الاستعمال.
+
+يُسمح بـ`Check in` مرة واحدة، وفي يوم الحجز فقط. و`Check out` لا يأتي إلا بعده.
+
+## كيف يمنع البرنامج الحجز المزدوج؟
+
+1. تشترك خيوط كل العملاء في كائن `BookingService` **واحد**.
+2. فيه `ConcurrentHashMap` يربط رقم كل مكان بقائمة حجوزاته.
+3. فحص الوقت وإضافة الحجز يتمان داخل `synchronized` واحد، فلا ينفذهما للمكان نفسه إلا خيط واحد في كل مرة.
+4. القفل هو قائمة ذلك المكان وحده، فمن يحجز مكاناً آخر لا ينتظر.
+5. قاعدة البيانات حماية ثانية: معاملة تقفل صف المكان بـ`SELECT ... FOR UPDATE`، وتفحص مرة أخرى، ثم تضيف الحجز وتنفذ `commit`. وعند أي خطأ تنفذ `rollback`.
+
+يتداخل حجزان في اليوم نفسه إذا تحقق هذا الشرط:
+
+<div dir="ltr">
+
+```
+old.start < new.end  AND  old.end > new.start
+```
+
+</div>
+
+ولرؤية الإثبات، اترك الخادم يعمل ونفّذ:
+
+<div dir="ltr">
 
 ```
 java -jar dist/DeskBooking.jar test
 ```
 
-The last lines must be `Booked: 1, rejected: 9` and `TEST PASSED: no double booking`.
+</div>
 
-## Protocol between client and server
+يجب أن تكون آخر الأسطر:
 
-Every request is one line of text, and fields are separated by `;`.
+<div dir="ltr">
 
-| Request | Answer |
+```
+Booked: 1, rejected: 9
+TEST PASSED: no double booking
+```
+
+</div>
+
+## البروتوكول بين العميل والخادم
+
+كل طلب سطر واحد، وتفصل بين أجزائه الفاصلة المنقوطة `;`.
+
+| المعنى | الطلب | الرد |
+|---|---|---|
+| الدخول | `LOGIN;ahmed` | `OK;memberId` |
+| قائمة الأماكن | `UNITS;ALL` أو `UNITS;DESK` أو `UNITS;POD` | أسطر `UNIT;id;name;type;info` ثم `END` |
+| حجوزاتي | `MYBOOKINGS` | أسطر `BOOKING;id;unit;date;from;to;people;status` ثم `END` |
+| حجز جديد | `BOOK;unitId;2027-01-20;09:00;11:00;4` | `OK;bookingId` |
+| إلغاء | `CANCEL;bookingId` | `OK;cancelled` |
+| دخول المكان | `CHECKIN;bookingId` | `OK;checked in` |
+| الخروج منه | `CHECKOUT;bookingId` | `OK;checked out` |
+| إنهاء الاتصال | `QUIT` | يُغلق الاتصال |
+
+وعند أي خطأ يكون الرد `ERROR;ExceptionName;message`.
+
+## المخططات
+
+- [مخطط الكلاسات](docs/uml-class-diagram.md)
+- مخطط قاعدة البيانات:
+
+![مخطط قاعدة البيانات](docs/er-diagram.png)
+
+## ملفات المشروع
+
+| المجلد أو الملف | محتواه |
 |---|---|
-| `LOGIN;ahmed` | `OK;memberId` |
-| `UNITS;ALL` (or `DESK` / `POD`) | `UNIT;id;name;type;info` lines, then `END` |
-| `MYBOOKINGS` | `BOOKING;id;unit;date;from;to;people;status` lines, then `END` |
-| `BOOK;unitId;2027-01-20;09:00;11:00;4` | `OK;bookingId` |
-| `CANCEL;bookingId` | `OK;cancelled` |
-| `CHECKIN;bookingId` / `CHECKOUT;bookingId` | `OK;checked in` / `OK;checked out` |
-| `QUIT` | (connection closed) |
+| `src/` | الكود، مقسماً إلى الحزم `model` و`exception` و`db` و`server` و`client` و`util` |
+| `database/desk_booking.sql` | إنشاء الجداول والبيانات التجريبية |
+| `dist/DeskBooking.jar` | البرنامج الجاهز للتشغيل |
+| `docs/` | المخططات وصورة الشاشة |
 
-Any error is answered with `ERROR;ExceptionName;message`.
+</div>
